@@ -13,10 +13,11 @@ Visit the **[main AirFrameXR project](https://github.com/jfbobier/AirFrameXR)** 
 | Headset | Support | Get the app |
 | --- | --- | --- |
 | **Meta Quest 3** | Supported | [Download the latest signed Quest APK](https://github.com/jfbobier/airframexr-android/releases/latest/download/airframexr-quest.apk) |
-| **PICO Space Pro** | Experimental · PICO OS 6 | [Test builds](https://github.com/jfbobier/airframexr-android/actions/workflows/quest-release.yml?query=branch%3Aandroid-2.2.0+event%3Aworkflow_dispatch+status%3Asuccess) · [Setup and testing](https://github.com/jfbobier/airframexr-android/blob/android-2.2.0/docs/ANDROID.md#pico-space-pro-first-run) |
+| **PICO Space Pro** | Experimental · PICO OS 6 | [Download the signed PICO 2.2.0 APK](https://github.com/jfbobier/airframexr-android/releases/download/android-v2.2.0/airframexr-pico-2.2.0.apk) · [Setup and testing](https://github.com/jfbobier/airframexr-android/blob/android-v2.2.0/docs/ANDROID.md#pico-space-pro-first-run) |
 
-For PICO Space Pro, sign in to GitHub, open a successful run and download the **airframexr-pico** artifact.
-Extract the ZIP and sideload the APK. The signed build has passed software checks and still needs testing on a physical Space Pro.
+The [2.2.0 prerelease](https://github.com/jfbobier/airframexr-android/releases/tag/android-v2.2.0) includes signed builds for both headsets and SHA-256 checksums.
+The PICO build has passed software checks and still needs testing on a physical Space Pro.
+To install it with USB debugging enabled, run `adb install -r airframexr-pico-2.2.0.apk` from your download folder.
 
 The default branch builds the Quest client. The [Android 2.2.0 branch](https://github.com/jfbobier/airframexr-android/tree/android-2.2.0) contains both headset builds.
 
