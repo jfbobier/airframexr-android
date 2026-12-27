@@ -7,13 +7,21 @@
 
 # AirFrameXR for Android
 
-Wireless PC VR for **Meta Quest** and **PICO Space Pro** with the [AirFrameXR streamer](https://github.com/jfbobier/AirFrameXR)
-on an NVIDIA PC. Both apps share the Rust OpenXR client, Android MediaCodec decoder and Vulkan renderer.
+Stream PC VR games wirelessly from an NVIDIA RTX PC to your headset.
+Visit the **[main AirFrameXR project](https://github.com/jfbobier/AirFrameXR)** for the Windows streamer, setup instructions and game compatibility.
 
-**2.2.0 is a development build.** PICO OS 6 support is experimental. The [published Quest 2.1.1 release](https://github.com/jfbobier/airframexr-android/releases/tag/quest-v2.1.1)
-remains available. The newer direct video renderer on this branch still needs physical headset measurements.
+| Headset | Support | Get the app |
+| --- | --- | --- |
+| **Meta Quest 3** | Supported | [Download the latest signed Quest APK](https://github.com/jfbobier/airframexr-android/releases/latest/download/airframexr-quest.apk) |
+| **PICO Space Pro** | Experimental · PICO OS 6 | [Test builds](https://github.com/jfbobier/airframexr-android/actions/workflows/quest-release.yml?query=branch%3Aandroid-2.2.0+event%3Aworkflow_dispatch+status%3Asuccess) · [Setup and testing](https://github.com/jfbobier/airframexr-android/blob/android-2.2.0/docs/ANDROID.md#pico-space-pro-first-run) |
 
-| Meta Quest | PICO Space Pro |
+For PICO Space Pro, sign in to GitHub, open a successful run and download the **airframexr-pico** artifact.
+Extract the ZIP and sideload the APK. The signed build has passed software checks and still needs testing on a physical Space Pro.
+
+Both apps on this development branch share the Rust OpenXR client, Android MediaCodec decoder and Vulkan renderer.
+Version 2.2.0 still needs physical headset measurements.
+
+| Meta Quest 3 | PICO Space Pro (experimental) |
 | --- | --- |
 | ![Quest panel](QUEST_UI_panel_preview.png) | ![PICO panel](PICO_UI_panel_preview.png) |
 | `airframexr.client` | `airframexr.client.pico` |
@@ -110,13 +118,13 @@ absence of warnings is not proof that the raw Vulkan code is correct); any field
 
 ## Install the published Quest build
 
-Download the [signed Quest 2.1.1 APK](https://github.com/jfbobier/airframexr-android/releases/tag/quest-v2.1.1) and its SHA-256 checksum. The package is `airframexr.client`, so it can coexist with the stock ALVR app.
+Download the [latest signed Quest APK](https://github.com/jfbobier/airframexr-android/releases/latest/download/airframexr-quest.apk). The package is `airframexr.client`, so it can coexist with the stock ALVR app.
 
-- **New install or update from GitHub 1.5.1 or 2.1.0.** These builds share the AirFrameXR signing certificate with 2.1.1. Use the command below to install or update in place.
+- **New install or update from a store-signed build.** GitHub versions 1.5.1, 2.1.0 and 2.1.1 share the AirFrameXR signing certificate. Use the command below to install or update in place.
 - **GitHub 1.5.0 or a debug build.** These use a different certificate. [Android requires a fresh install](https://developer.android.com/google/play/app-updates) when the signatures differ. Record your height offset first. Uninstalling clears local settings and pairing.
 
 ```sh
-adb install -r airframexr-quest-2.1.1.apk
+adb install -r airframexr-quest.apk
 ```
 
 For first pairing, launch AirFrameXR on the headset, then click **Find headset** in the AirFrameXR streamer on the PC and choose the headset ID shown in the lobby.

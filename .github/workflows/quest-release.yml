@@ -102,6 +102,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # PICO-only prereleases have no Quest APK and must stay off the latest link.
+          if [[ "$GITHUB_REF_NAME" != pico-v* ]]; then
+            quest="airframexr-quest-${GITHUB_REF_NAME#*-v}.apk"
+            sha256sum -c "$quest.sha256"
+            cp "$quest" airframexr-quest.apk
+            sha256sum airframexr-quest.apk > airframexr-quest.apk.sha256
+          fi
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --prerelease --title "AirFrameXR $GITHUB_REF_NAME" \
             --notes "Install the APK for your headset. Each APK has a SHA-256 checksum." \
