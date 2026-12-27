@@ -13,6 +13,9 @@ pub(crate) const HUD_DIST: f32 = 5.0;
 pub(crate) const HUD_SIDE: f32 = 3.5;
 pub(crate) const HUD_TEXTURE_SIDE: usize = 1024;
 const SIDE: i32 = HUD_TEXTURE_SIDE as i32;
+#[cfg(feature = "pico")]
+const ART: &[u8; 420 * 414 * 4] = include_bytes!("../resources/pico_lobby.rgba");
+#[cfg(not(feature = "pico"))]
 const ART: &[u8; 420 * 414 * 4] = include_bytes!("../resources/quest_lobby.rgba");
 
 type Rgba = [u8; 4];
@@ -106,7 +109,7 @@ impl PanelState {
         self.status = status.trim().to_owned();
     }
 
-    fn enabled(&self, b: PanelButton) -> bool {
+    pub fn enabled(&self, b: PanelButton) -> bool {
         if self.page != PanelPage::Home {
             return b == PanelButton::Back;
         }

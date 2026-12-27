@@ -5,44 +5,57 @@
   </picture>
 </p>
 
-# AirFrameXR for Meta Quest
+# AirFrameXR for Android
 
-**The Quest client built for [AirFrameXR](https://github.com/jfbobier/AirFrameXR): wireless PC VR for NVIDIA cards, tuned end to
-end for performance.** One stream format, one streamer, nothing else to configure around.
+Wireless PC VR for **Meta Quest** and **PICO Space Pro** with the [AirFrameXR streamer](https://github.com/jfbobier/AirFrameXR)
+on an NVIDIA PC. Both apps share the Rust OpenXR client, Android MediaCodec decoder and Vulkan renderer.
 
-**Version 2.1.1 · Direct Vulkan video sampling.** Each eye reads the decoder buffer directly in one draw into
-its OpenXR image. Missing frames reuse the last stereo pair. For streams with reduced peripheral resolution, the client now matches the streamer's
-rounding and uses a more accurate inverse warp near the edges. Full-frame QP-map streams bypass the warp as before.
-The display thread now wakes when a decoded frame arrives. Tracking reuses one packet per poll.
-See the [Quest architecture guide](docs/ARCHITECTURE.md) and [test coverage](#what-was-tested).
+**2.2.0 is a development build.** PICO OS 6 support is experimental. The [published Quest 2.1.1 release](https://github.com/jfbobier/airframexr-android/releases/tag/quest-v2.1.1)
+remains available. The newer direct video renderer on this branch still needs physical headset measurements.
 
-To collect [Quest timings](AIRFRAMEXR_2_1.md#headset-telemetry), check **HMD** in the streamer footer and reconnect.
-Leave **PC** off for headset diagnostics alone. With the updated streamer, the game log's ten-second
-`headset ticks (quest)` line includes wait, decode, queue and CPU submission times, direct draws,
-buffer import failures, peak images in flight and GPU waits.
+| Meta Quest | PICO Space Pro |
+| --- | --- |
+| ![Quest panel](QUEST_UI_panel_preview.png) | ![PICO panel](PICO_UI_panel_preview.png) |
+| `airframexr.client` | `airframexr.client.pico` |
+| Touch controllers | PICO controllers or a gamepad for the panel |
 
-<p align="center">
-  <img src="QUEST_UI_panel_preview.png" alt="AirFrameXR lobby with connection status, Wi-Fi, height presets and last stream" width="420"><br>
-  <sub>The native panel rendered on a PC with sample data.</sub>
-</p>
+Both previews come from the client renderer with sample session data. See the [Android build and device checks](docs/ANDROID.md)
+for sideloading, controller details, diagnostics and test coverage.
+
+## Start streaming
+
+1. Start AirFrameXR on the headset and PC on the same network.
+2. On the PC, select **Find headset** and choose the ID displayed in the headset.
+3. The headset connects automatically from any panel page. For initial PICO testing, use HEVC Main10 with passthrough off
+   at a moderate per-eye resolution. Increase resolution after confirming smooth stereo and tracking.
+
+Use either motion controller to point and squeeze the trigger. For a simulator or game that uses an Xbox controller, pair it
+with the **PC**. On PICO, a gamepad connected to the **headset** can navigate the lobby with the D-pad, A and B. The client
+does not forward that gamepad to the PC. No gaze, eye or hand tracking permissions are required.
+
+## Direct Vulkan video sampling
+
+Each eye reads the decoder buffer directly in one draw into its OpenXR image. Missing frames reuse the last stereo pair.
+Reduced peripheral resolution uses the streamer's rounding and inverse warp. Full-frame QP-map streams skip the warp.
+The display thread wakes when a decoded frame arrives. Tracking reuses one packet per poll.
+See the [architecture guide](docs/ARCHITECTURE.md) and [headset telemetry](AIRFRAMEXR_2_1.md#headset-telemetry).
 
 ## Why this client
 
 The AirFrameXR streamer does the heavy work on the PC: frame generation, foveated encoding, 10-bit NVENC encoding. The headset has one
 job, which is to show that stream with as little delay and as little work as possible. The stock ALVR client is built to talk to
-many streamers and many headsets. This one is built for exactly one pairing, and drops everything else:
+many streamers and many headsets. This client focuses on the AirFrameXR streamer and the two Android builds.
 
-- **Renderer rewritten in Vulkan.** The OpenGL ES / EGL renderer is gone. The OpenXR session uses `XR_KHR_vulkan_enable2`: the Quest
+- **Renderer rewritten in Vulkan.** The OpenGL ES / EGL renderer is gone. The OpenXR session uses `XR_KHR_vulkan_enable2`: the headset
   runtime picks the device, and the decoder's `AHardwareBuffer` frames are imported straight into Vulkan images with an immutable
   YCbCr sampler. [Vulkan rendering](QUEST_VULKAN_PORT.md) covers the direct shader, swapchains and image lifetime.
-- **Modern Meta platform.** OpenXR with the current Meta extensions, Android 14 target (SDK 34) and the current Horizon OS manifest
-  (no hand, eye, face or body tracking permissions or features: only head and controllers are used). Quest only: the Pico, YVR, Lynx, HTC and ByteDance
-  code, loaders and workarounds were removed, about 1,500 lines. The APK is **3.5 MB** (it was 26.6 MB).
+- **One OpenXR client.** Separate ARM64 packages select the vendor manifest, controller profile suggestions and headset illustration.
+  Both use the Khronos Android loader. The protocol stays at ALVR 20.14.1.
 - **Colour from what the stream declares.** AirFrameXR uses 10-bit SDR with BT.709 full range. The Quest's driver
   suggests *narrow* range for that stream, so the YCbCr conversion is created as BT.709 full range and the old shader remap is gone.
 - **Aligned with AirFrameXR's field-of-view handling.** The streamer can tell the game a smaller field of view than the headset
   shows and can encode foveated, so the game renders and the encoder spends bits only where you look. The client reports the real
-  per-eye field of view of the Quest and renders the stream with the field of view the streamer declares, so the picture stays
+  per-eye field of view of the headset and renders the stream with the field of view the streamer declares, so the picture stays
   geometrically correct under those settings. The restriction itself is decided by the streamer (see its README); this client has no
   field-of-view logic of its own yet.
 - **Controllers only.** Hand pinch was tried and removed in 1.0 because it was not reliable (same decision as on the AirFrameXR
@@ -63,6 +76,12 @@ Point with either controller and use the trigger to select a control.
 - **Last stream** shows the negotiated size per eye and refresh rate, for example `2× 2912 × 2560 @ 90 Hz`. Select it for duration, codec, requested and received bitrate, and headset decode and queue timings.
 
 ## What was tested
+
+On the 2.2.0 development branch, each variant passed 33 host tests, including controller fallback, reference spaces and
+gamepad navigation. Both ARM64 packages built and passed local signature and contents checks. The Quest lobby image
+matched the reference pixel for pixel. These are software tests. Neither 2.2.0 build has been validated on physical hardware.
+
+### Earlier Quest work
 
 The direct renderer, frame delivery and telemetry changes passed 30 client tests on Arch WSL, a 50,000-image queue stress test
 and six packet exchanges against the streamer. Both normal and endpoint-test ARM64 APKs built and passed signature
@@ -89,9 +108,9 @@ Earlier builds were tested by the author on **one Meta Quest 3**, with the AirFr
 sessions; wired (USB) use and the streamer's USB autolaunch; the Vulkan validation layers (no release build ran with them, so the
 absence of warnings is not proof that the raw Vulkan code is correct); any field-of-view restriction on the Quest.
 
-## Install (sideload)
+## Install the published Quest build
 
-Download the [signed Quest 2.1.1 APK](https://github.com/jfbobier/airframexr-metaquest/releases/tag/quest-v2.1.1) and its SHA-256 checksum. The package is `airframexr.client`, so it can coexist with the stock ALVR app.
+Download the [signed Quest 2.1.1 APK](https://github.com/jfbobier/airframexr-android/releases/tag/quest-v2.1.1) and its SHA-256 checksum. The package is `airframexr.client`, so it can coexist with the stock ALVR app.
 
 - **New install or update from GitHub 1.5.1 or 2.1.0.** These builds share the AirFrameXR signing certificate with 2.1.1. Use the command below to install or update in place.
 - **GitHub 1.5.0 or a debug build.** These use a different certificate. [Android requires a fresh install](https://developer.android.com/google/play/app-updates) when the signatures differ. Record your height offset first. Uninstalling clears local settings and pairing.
@@ -112,12 +131,13 @@ git submodule update --init openvr
 cargo xtask prepare-deps --platform android
 export JAVA_HOME=... ANDROID_HOME=~/Android/Sdk ANDROID_SDK_ROOT=~/Android/Sdk \
        ANDROID_NDK_HOME=~/Android/Sdk/ndk/26.1.10909125
-cargo xtask build-client --release            # build/alvr_client_android/alvr_client_android.apk
+cargo xtask build-client --release --headset quest
+cargo xtask build-client --release --headset pico
 ```
 
 The repository includes the video shader SPIR-V. `alvr/graphics/resources/compile_stream_shaders.sh` regenerates it with the NDK's
-`glslc`. The app version (2.1.1, which cargo-apk turns into the Android `versionName`) is the `alvr_client_openxr` crate's version in
-`alvr/client_openxr/Cargo.toml`. The ALVR protocol version the streamer checks is `alvr_common`'s, still 20.14.1.
+`glslc`. The two package versions must match. Build each headset in its own Cargo invocation so that Cargo selects the correct
+features. See the [build outputs and verification commands](docs/ANDROID.md#build-and-verify).
 
 ## Credits
 

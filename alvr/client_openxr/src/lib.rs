@@ -1,5 +1,6 @@
 mod c_api;
 mod extra_extensions;
+mod gamepad;
 mod graphics;
 mod interaction;
 mod lobby;
@@ -139,10 +140,22 @@ pub fn entry_point() {
     let available_extensions = xr_entry.enumerate_extensions().unwrap();
     alvr_common::info!("OpenXR available extensions: {available_extensions:#?}");
 
-    assert!(available_extensions.khr_vulkan_enable2);
+    if !available_extensions.khr_vulkan_enable2 || !available_extensions.khr_convert_timespec_time {
+        error!("AirFrameXR requires XR_KHR_vulkan_enable2 and XR_KHR_convert_timespec_time for rendering and pose timestamps. Vulkan2={}, clock={}",
+            available_extensions.khr_vulkan_enable2, available_extensions.khr_convert_timespec_time);
+        return;
+    }
 
     let mut exts = xr::ExtensionSet::default();
     exts.ext_local_floor = available_extensions.ext_local_floor;
+    if platform.is_pico() {
+        exts.bd_controller_interaction = available_extensions.bd_controller_interaction;
+        // The pinned openxrs predates this path-only extension.
+        const ULTRA: &str = "XR_BD_ultra_controller_interaction";
+        if available_extensions.other.iter().any(|name| name == ULTRA) {
+            exts.other.push(ULTRA.to_owned());
+        }
+    }
     exts.fb_color_space = available_extensions.fb_color_space;
     exts.fb_composition_layer_settings = available_extensions.fb_composition_layer_settings;
     exts.fb_display_refresh_rate = available_extensions.fb_display_refresh_rate;
@@ -221,17 +234,24 @@ pub fn entry_point() {
         );
 
         let refresh_rates = if exts.fb_display_refresh_rate {
-            xr_session.enumerate_display_refresh_rates().unwrap()
+            xr_session
+                .enumerate_display_refresh_rates()
+                .ok()
+                .filter(|rates| !rates.is_empty())
+                .unwrap_or_else(|| vec![90.0])
         } else {
             vec![90.0]
         };
 
         if exts.fb_color_space {
-            xr_session
-                .set_color_space(xr::ColorSpaceFB::REC709)
-                .unwrap();
+            if let Err(e) = xr_session.set_color_space(xr::ColorSpaceFB::REC709) {
+                alvr_common::warn!(
+                    "OpenXR REC709 selection failed: {e}. Keeping default color space."
+                );
+            }
         }
 
+        info!("AirFrameXR {platform}: view {default_view_resolution:?}, refresh {refresh_rates:?}");
         let capabilities = ClientCapabilities {
             default_view_resolution,
             refresh_rates,
@@ -277,6 +297,8 @@ pub fn entry_point() {
                                 .unwrap();
 
                             core_context.resume();
+                            #[cfg(target_os = "android")]
+                            gamepad::set_lobby(true);
 
                             passthrough_layer = PassthroughLayer::new(&xr_session).ok();
 
@@ -285,6 +307,8 @@ pub fn entry_point() {
                         xr::SessionState::STOPPING => {
                             lobby.save_height();
                             session_running = false;
+                            #[cfg(target_os = "android")]
+                            gamepad::set_lobby(false);
 
                             passthrough_layer = None;
 
@@ -318,9 +342,15 @@ pub fn entry_point() {
                             event.sub_domain(),
                         );
                     }
-                    xr::Event::InteractionProfileChanged(_)
-                    | xr::Event::PassthroughStateChangedFB(_) => {
-                        // todo
+                    xr::Event::InteractionProfileChanged(_) => {
+                        for hand in ["/user/hand/left", "/user/hand/right"] {
+                            let profile = xr_instance
+                                .string_to_path(hand)
+                                .and_then(|path| xr_session.current_interaction_profile(path))
+                                .and_then(|path| xr_instance.path_to_string(path))
+                                .ok();
+                            info!("OpenXR {hand} profile: {profile:?}");
+                        }
                     }
                     _ => (),
                 }
@@ -338,7 +368,13 @@ pub fn entry_point() {
                         lobby.update_hud_message(&message);
                     }
                     ClientCoreEvent::StreamingStarted(config) => {
-                        let config = ParsedStreamConfig::new(&config);
+                        #[cfg(target_os = "android")]
+                        gamepad::set_lobby(false);
+                        let mut config = ParsedStreamConfig::new(&config);
+                        // Only key out pixels when an actual background layer exists.
+                        if passthrough_layer.is_none() {
+                            config.passthrough = None;
+                        }
                         lobby.save_height();
 
                         let context = StreamContext::new(
@@ -362,6 +398,8 @@ pub fn entry_point() {
 
                         stream_context = None;
                         lobby.refresh_last_session();
+                        #[cfg(target_os = "android")]
+                        gamepad::set_lobby(true);
                     }
                     ClientCoreEvent::Haptics {
                         device_id,
@@ -373,29 +411,32 @@ pub fn entry_point() {
                         let action =
                             &interaction_context.read().hands_interaction[idx].vibration_action;
 
-                        action
-                            .apply_feedback(
-                                &xr_session,
-                                xr::Path::NULL,
-                                &xr::HapticVibration::new()
-                                    .amplitude(amplitude.clamp(0.0, 1.0))
-                                    .frequency(frequency.max(0.0))
-                                    .duration(xr::Duration::from_nanos(duration.as_nanos() as _)),
-                            )
-                            .unwrap();
+                        if let Err(e) = action.apply_feedback(
+                            &xr_session,
+                            xr::Path::NULL,
+                            &xr::HapticVibration::new()
+                                .amplitude(amplitude.clamp(0.0, 1.0))
+                                .frequency(frequency.max(0.0))
+                                .duration(xr::Duration::from_nanos(duration.as_nanos() as _)),
+                        ) {
+                            alvr_common::warn!("OpenXR haptic unavailable: {e}");
+                        }
                     }
                     ClientCoreEvent::DecoderConfig { codec, config_nal } => {
                         if let Some(stream) = &mut stream_context {
                             stream.maybe_initialize_decoder(codec, config_nal);
                         }
                     }
-                    ClientCoreEvent::RealTimeConfig(config) => {
+                    ClientCoreEvent::RealTimeConfig(mut config) => {
                         if config.passthrough.is_some() && passthrough_layer.is_none() {
                             passthrough_layer = PassthroughLayer::new(&xr_session).ok();
                         } else if config.passthrough.is_none() && passthrough_layer.is_some() {
                             passthrough_layer = None;
                         }
 
+                        if passthrough_layer.is_none() {
+                            config.passthrough = None;
+                        }
                         if let Some(stream) = &mut stream_context {
                             stream.update_real_time_config(&config);
                         }
@@ -481,7 +522,7 @@ fn xr_runtime_now(xr_instance: &xr::Instance) -> Option<xr::Time> {
 #[cfg(target_os = "android")]
 #[no_mangle]
 fn android_main(app: android_activity::AndroidApp) {
-    use android_activity::{InputStatus, MainEvent, PollEvent};
+    use android_activity::{MainEvent, PollEvent};
 
     let rendering_thread = thread::spawn(|| {
         // workaround for the Pico runtime
@@ -492,6 +533,7 @@ fn android_main(app: android_activity::AndroidApp) {
         entry_point();
     });
 
+    let mut hat = None;
     let mut should_quit = false;
     while !should_quit {
         app.poll_events(Some(Duration::from_millis(100)), |event| match event {
@@ -500,7 +542,7 @@ fn android_main(app: android_activity::AndroidApp) {
             }
             PollEvent::Main(MainEvent::InputAvailable) => {
                 if let Ok(mut iter) = app.input_events_iter() {
-                    while iter.next(|_| InputStatus::Unhandled) {}
+                    while iter.next(|event| gamepad::handle(event, &mut hat)) {}
                 }
             }
             _ => (),

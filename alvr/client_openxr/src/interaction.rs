@@ -41,6 +41,22 @@ fn get_controller_offset(platform: Platform, is_right_hand: bool) -> Pose {
     }
 }
 
+fn binding_profiles(pico: bool) -> &'static [&'static str] {
+    if pico {
+        &[
+            PICO4S_CONTROLLER_PROFILE_PATH,
+            PICO4_CONTROLLER_PROFILE_PATH,
+            QUEST_CONTROLLER_PROFILE_PATH,
+        ]
+    } else {
+        &[QUEST_CONTROLLER_PROFILE_PATH]
+    }
+}
+
+fn essential_button(path: &str) -> bool {
+    !path.ends_with("/touch") && !path.ends_with("/system/click")
+}
+
 pub enum ButtonAction {
     Binary(xr::Action<bool>),
     Scalar(xr::Action<f32>),
@@ -66,10 +82,7 @@ pub struct InteractionContext {
 }
 
 impl InteractionContext {
-    pub fn new(
-        xr_session: xr::Session<xr::Vulkan>,
-        platform: Platform,
-    ) -> Self {
+    pub fn new(xr_session: xr::Session<xr::Vulkan>, platform: Platform) -> Self {
         let xr_instance = xr_session.instance();
 
         let action_set = xr_instance
@@ -82,8 +95,9 @@ impl InteractionContext {
             xr::Binding::new(action, action.instance().string_to_path(path).unwrap())
         }
 
-        let controllers_profile_path = QUEST_CONTROLLER_PROFILE_PATH; // todo: create new controller profile for quest pro and 3
-        let controllers_profile_id = alvr_common::hash_string(controllers_profile_path);
+        // Keep the same analog triggers, squeezes and button IDs on the wire.
+        // The local OpenXR binding paths can differ from this emulated Touch layout.
+        let controllers_profile_id = *QUEST_CONTROLLER_PROFILE_ID;
 
         // Create actions:
 
@@ -134,20 +148,7 @@ impl InteractionContext {
             .create_action("right_hand_vibration", "Right hand vibration", &[])
             .unwrap();
 
-        // Create action bindings:
-
-        for (id, action) in &button_actions {
-            let path = &BUTTON_INFO.get(id).unwrap().path;
-            match action {
-                ButtonAction::Binary(action) => {
-                    bindings.push(binding(action, path));
-                }
-                ButtonAction::Scalar(action) => {
-                    bindings.push(binding(action, path));
-                }
-            }
-        }
-
+        // Pose and haptic bindings are common to every suggested profile.
         bindings.push(binding(
             &left_grip_action,
             "/user/hand/left/input/grip/pose",
@@ -172,15 +173,40 @@ impl InteractionContext {
             "/user/hand/right/output/haptic",
         ));
 
-        // Apply bindings:
-        xr_instance
-            .suggest_interaction_profile_bindings(
-                xr_instance
-                    .string_to_path(controllers_profile_path)
-                    .unwrap(),
-                &bindings,
-            )
-            .unwrap();
+        let pico = platform.is_pico();
+        let mut accepted = false;
+        let common_count = bindings.len();
+        for &profile in binding_profiles(pico) {
+            let Ok(profile_path) = xr_instance.string_to_path(profile) else {
+                continue;
+            };
+            // Some runtimes reserve the system button or omit touch sensors.
+            // A single unsupported binding can reject an entire suggestion.
+            for reduced in [false, true] {
+                bindings.truncate(common_count);
+                for (id, action) in &button_actions {
+                    let path = BUTTON_INFO.get(id).unwrap().path;
+                    if reduced && !essential_button(path) {
+                        continue;
+                    }
+                    bindings.push(match action {
+                        ButtonAction::Binary(action) => binding(action, path),
+                        ButtonAction::Scalar(action) => binding(action, path),
+                    });
+                }
+                match xr_instance.suggest_interaction_profile_bindings(profile_path, &bindings) {
+                    Ok(()) => {
+                        info!("OpenXR accepted {profile} (reduced={reduced})");
+                        accepted = true;
+                        break;
+                    }
+                    Err(e) => warn!("OpenXR rejected {profile} (reduced={reduced}): {e}"),
+                }
+            }
+        }
+        if !accepted {
+            warn!("No motion controller bindings accepted. Head tracking and PC gamepads remain available.");
+        }
 
         xr_session.attach_action_sets(&[&action_set]).unwrap();
 
@@ -225,6 +251,31 @@ impl InteractionContext {
     }
 }
 
+fn choose_floor_space(available: &[xr::ReferenceSpaceType], lobby: bool) -> xr::ReferenceSpaceType {
+    use xr::ReferenceSpaceType as S;
+    if lobby && available.contains(&S::LOCAL_FLOOR_EXT) {
+        S::LOCAL_FLOOR_EXT
+    } else if available.contains(&S::STAGE) {
+        S::STAGE
+    } else if available.contains(&S::LOCAL_FLOOR_EXT) {
+        S::LOCAL_FLOOR_EXT
+    } else {
+        S::LOCAL
+    }
+}
+
+pub fn floor_space(session: &xr::Session<xr::Vulkan>, lobby: bool) -> xr::ReferenceSpaceType {
+    let mut spaces = session.enumerate_reference_spaces().unwrap_or_default();
+    if session.instance().exts().ext_local_floor.is_none() {
+        spaces.retain(|ty| *ty != xr::ReferenceSpaceType::LOCAL_FLOOR_EXT);
+    }
+    let ty = choose_floor_space(&spaces, lobby);
+    if ty == xr::ReferenceSpaceType::LOCAL {
+        warn!("No floor-relative OpenXR space. Using a local origin with a nominal eye height.");
+    }
+    ty
+}
+
 pub fn get_reference_space(
     xr_session: &xr::Session<xr::Vulkan>,
     ty: xr::ReferenceSpaceType,
@@ -240,6 +291,12 @@ pub fn get_offset_reference_space(
     ty: xr::ReferenceSpaceType,
     height_offset_m: f32,
 ) -> xr::Space {
+    // LOCAL places its origin near the head. Keep our floor-based panels in view.
+    let height_offset_m = if ty == xr::ReferenceSpaceType::LOCAL {
+        height_offset_m + 1.6
+    } else {
+        height_offset_m
+    };
     xr_session
         .create_reference_space(
             ty,
@@ -277,7 +334,9 @@ pub fn get_aim_pose(
 
     location
         .location_flags
-        .contains(xr::SpaceLocationFlags::ORIENTATION_VALID | xr::SpaceLocationFlags::POSITION_VALID)
+        .contains(
+            xr::SpaceLocationFlags::ORIENTATION_VALID | xr::SpaceLocationFlags::POSITION_VALID,
+        )
         .then(|| crate::from_xr_pose(location.pose))
 }
 
@@ -377,7 +436,10 @@ pub fn get_controller_motion(
         return None;
     }
 
-    let (location, velocity) = hand_source.grip_space.relate(reference_space, xr_time).ok()?;
+    let (location, velocity) = hand_source
+        .grip_space
+        .relate(reference_space, xr_time)
+        .ok()?;
 
     if location
         .location_flags
@@ -435,4 +497,42 @@ pub fn update_buttons(
     }
 
     button_entries
+}
+
+#[cfg(test)]
+mod platform_tests {
+    use super::*;
+    #[test]
+    fn binding_fallback_preserves_sticks_triggers_and_buttons() {
+        assert_eq!(binding_profiles(false), &[QUEST_CONTROLLER_PROFILE_PATH]);
+        assert_eq!(
+            binding_profiles(true).last(),
+            Some(&QUEST_CONTROLLER_PROFILE_PATH)
+        );
+        for profile in binding_profiles(true) {
+            let supported = &CONTROLLER_PROFILE_INFO[&hash_string(profile)].button_set;
+            for id in &CONTROLLER_PROFILE_INFO[&*QUEST_CONTROLLER_PROFILE_ID].button_set {
+                let path = BUTTON_INFO[id].path;
+                if essential_button(path) {
+                    assert!(supported.contains(id), "{profile} missing {path}");
+                }
+            }
+        }
+        assert!(essential_button("/user/hand/right/input/trigger/value"));
+        assert!(!essential_button("/user/hand/right/input/system/click"));
+        assert!(!essential_button("/user/hand/left/input/x/touch"));
+    }
+
+    #[test]
+    fn prefer_floor_relative_spaces_and_handle_local_only() {
+        use xr::ReferenceSpaceType as S;
+        let available = [S::LOCAL, S::STAGE, S::LOCAL_FLOOR_EXT];
+        assert_eq!(choose_floor_space(&available, true), S::LOCAL_FLOOR_EXT);
+        assert_eq!(choose_floor_space(&available, false), S::STAGE);
+        assert_eq!(
+            choose_floor_space(&[S::LOCAL_FLOOR_EXT], false),
+            S::LOCAL_FLOOR_EXT
+        );
+        assert_eq!(choose_floor_space(&[S::LOCAL], false), S::LOCAL);
+    }
 }

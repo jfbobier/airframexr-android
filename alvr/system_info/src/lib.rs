@@ -40,6 +40,7 @@ pub enum Platform {
     Pico4Pro,
     Pico4Enterprise,
     Pico4Ultra,
+    PicoSpacePro,
     PicoG3,
     PicoUnknown,
     Focus3,
@@ -79,6 +80,7 @@ impl Platform {
                 | Platform::Pico4Pro
                 | Platform::Pico4Enterprise
                 | Platform::Pico4Ultra
+                | Platform::PicoSpacePro
                 | Platform::PicoUnknown
         )
     }
@@ -108,6 +110,7 @@ impl Display for Platform {
             Platform::Pico4 => "Pico 4",
             Platform::Pico4Pro => "Pico 4 Pro",
             Platform::Pico4Enterprise => "Pico 4 Enterprise",
+            Platform::PicoSpacePro => "PICO Space Pro",
             Platform::Pico4Ultra => "Pico 4 Ultra",
             Platform::PicoG3 => "Pico G3",
             Platform::PicoUnknown => "Pico (unknown)",
@@ -129,6 +132,8 @@ impl Display for Platform {
     }
 }
 
+pub const PICO_BUILD: bool = cfg!(feature = "pico");
+
 pub fn platform() -> Platform {
     #[cfg(target_os = "android")]
     {
@@ -140,6 +145,11 @@ pub fn platform() -> Platform {
         alvr_common::info!(
             "manufacturer: {manufacturer}, model: {model}, device: {device}, product: {product}"
         );
+
+        // OS 6 can report regional model strings. The PICO package targets Space Pro.
+        if PICO_BUILD {
+            return Platform::PicoSpacePro;
+        }
 
         match (
             manufacturer.as_str(),

@@ -98,6 +98,7 @@ pub struct Lobby {
     drawn_panel_state: PanelState,
     offset_unsaved: bool,
     input: PanelInput,
+    gamepad: crate::gamepad::Navigation,
     last_height_readout: Option<Instant>,
     last_wifi_read: Option<Instant>,
     trigger_down: [bool; 2],
@@ -111,14 +112,7 @@ impl Lobby {
         view_resolution: UVec2,
         initial_hud_message: &str,
     ) -> Self {
-        let reference_space_type = if xr_session.instance().exts().ext_local_floor.is_some() {
-            xr::ReferenceSpaceType::LOCAL_FLOOR_EXT
-        } else {
-            // The Quest 1 doesn't support LOCAL_FLOOR_EXT, recentering is required for AppLab, but
-            // the Quest 1 is excluded from AppLab anyway.
-            xr::ReferenceSpaceType::STAGE
-        };
-
+        let reference_space_type = interaction::floor_space(&xr_session, true);
         let reference_space = interaction::get_reference_space(&xr_session, reference_space_type);
 
         let swapchains = [
@@ -165,6 +159,7 @@ impl Lobby {
             panel_state,
             offset_unsaved: false,
             input: PanelInput::default(),
+            gamepad: Default::default(),
             last_height_readout: None,
             last_wifi_read: None,
             trigger_down: [false; 2],
@@ -185,6 +180,7 @@ impl Lobby {
         self.last_wifi_read = None;
         self.last_height_readout = None;
         self.input = PanelInput::default();
+        self.gamepad = Default::default();
         // Wait for a release if a trigger is still down when the game ends.
         self.trigger_down = [true; 2];
     }
@@ -295,6 +291,12 @@ impl Lobby {
         let now = Instant::now();
         let before = self.panel_state.heights;
         self.input.update(&mut self.panel_state, &pointers, now);
+        if alvr_system_info::PICO_BUILD {
+            self.gamepad.update(
+                &mut self.panel_state,
+                pointers.iter().any(|p| p.just_pressed),
+            );
+        }
         self.offset_unsaved |= before != self.panel_state.heights;
         // Coalesce held +/- into one write. Preset selections and Reset save immediately.
         if self.input.repeat_at.is_none() {

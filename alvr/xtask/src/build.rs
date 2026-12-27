@@ -351,7 +351,13 @@ pub fn build_android_client_openxr_lib(profile: Profile, link_stdcpp: bool) {
     build_android_lib_impl("client_openxr", profile, link_stdcpp, false)
 }
 
-pub fn build_android_client(profile: Profile) {
+#[derive(Clone, Copy)]
+pub enum Headset {
+    Quest,
+    Pico,
+}
+
+pub fn build_android_client(profile: Profile, headset: Headset) {
     let sh = Shell::new().unwrap();
 
     let mut flags = vec![];
@@ -368,10 +374,13 @@ pub fn build_android_client(profile: Profile) {
     }
     let flags_ref = &flags;
 
-    const ARTIFACT_NAME: &str = "alvr_client_android";
+    let (package, apk_name) = match headset {
+        Headset::Quest => ("client_openxr", "alvr_client_android.apk"),
+        Headset::Pico => ("client_pico", "alvr_client_pico.apk"),
+    };
 
     let target_dir = afs::target_dir();
-    let build_dir = afs::build_dir().join(ARTIFACT_NAME);
+    let build_dir = afs::build_dir().join("alvr_client_android");
     sh.create_dir(&build_dir).unwrap();
 
     // Create debug keystore (signing will be overwritten by CI)
@@ -413,7 +422,7 @@ pub fn build_android_client(profile: Profile) {
         }
     }
 
-    let _push_guard = sh.push_dir(afs::crate_dir("client_openxr"));
+    let _push_guard = sh.push_dir(afs::crate_dir(package));
     cmd!(
         sh,
         "cargo apk build --target-dir={target_dir} {flags_ref...}"
@@ -424,8 +433,8 @@ pub fn build_android_client(profile: Profile) {
     sh.copy_file(
         afs::target_dir()
             .join(profile.to_string())
-            .join("apk/alvr_client_openxr.apk"),
-        build_dir.join(format!("{ARTIFACT_NAME}.apk")),
+            .join(format!("apk/alvr_{package}.apk")),
+        build_dir.join(apk_name),
     )
     .unwrap();
 }

@@ -52,6 +52,7 @@ FLAGS:
     --nightly           Append nightly tag to versions. For bump subcommand
     --no-rebuild        Do not rebuild the streamer with run-streamer
     --ci                Do some CI related tweaks. Depends on the other flags and subcommand
+    --headset <name>    build-client only: quest (default) or pico
     --no-stdcpp         Disable linking to libc++_shared with build-client-lib
     --all-targets       For prepare-deps and build-client-lib subcommand, will build for all android supported ABI targets
     --meta-store        For package-client subcommand, build for Meta Store
@@ -192,6 +193,20 @@ fn main() {
             _ => print_help_and_exit("Unrecognized platform"),
         });
 
+        let headset = if subcommand == "build-client" {
+            match args
+                .opt_value_from_str::<_, String>("--headset")
+                .unwrap()
+                .as_deref()
+            {
+                Some("quest") | None => build::Headset::Quest,
+                Some("pico") => build::Headset::Pico,
+                _ => print_help_and_exit("Expected --headset quest or --headset pico"),
+            }
+        } else {
+            build::Headset::Quest
+        };
+
         let version: Option<String> = args.opt_value_from_str("--version").unwrap();
         let root: Option<String> = args.opt_value_from_str("--root").unwrap();
 
@@ -221,7 +236,7 @@ fn main() {
                 }
                 "build-launcher" => build::build_launcher(profile, false),
                 "build-server-lib" => build::build_server_lib(profile, None, false),
-                "build-client" => build::build_android_client(profile),
+                "build-client" => build::build_android_client(profile, headset),
                 "build-client-lib" => {
                     build::build_android_client_core_lib(profile, link_stdcpp, all_targets)
                 }

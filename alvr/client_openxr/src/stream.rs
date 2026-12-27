@@ -128,9 +128,9 @@ impl StreamContext {
         let xr_exts = xr_session.instance().exts();
 
         if xr_exts.fb_display_refresh_rate.is_some() {
-            xr_session
-                .request_display_refresh_rate(config.refresh_rate_hint)
-                .unwrap();
+            if let Err(e) = xr_session.request_display_refresh_rate(config.refresh_rate_hint) {
+                alvr_common::warn!("OpenXR refresh request failed: {e}. Keeping runtime rate.");
+            }
         }
 
         let foveation_profile = if let Some(config) = &config.clientside_foveation_config {
@@ -228,7 +228,7 @@ impl StreamContext {
 
         let stage_reference_space = Arc::new(interaction::get_offset_reference_space(
             &xr_session,
-            xr::ReferenceSpaceType::STAGE,
+            interaction::floor_space(&xr_session, false),
             height_offset_m,
         ));
         let view_reference_space = Arc::new(interaction::get_reference_space(
@@ -276,7 +276,7 @@ impl StreamContext {
 
         self.stage_reference_space = Arc::new(interaction::get_offset_reference_space(
             &self.xr_session,
-            xr::ReferenceSpaceType::STAGE,
+            interaction::floor_space(&self.xr_session, false),
             self.height_offset_m,
         ));
         self.view_reference_space = Arc::new(interaction::get_reference_space(
@@ -287,7 +287,8 @@ impl StreamContext {
         self.core_context.send_playspace(
             self.xr_session
                 .reference_space_bounds_rect(xr::ReferenceSpaceType::STAGE)
-                .unwrap()
+                .ok()
+                .flatten()
                 .map(|a| Vec2::new(a.width, a.height)),
         );
 
