@@ -81,8 +81,13 @@ jobs:
       - name: Attach to the release
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.apk.outputs.version }}
           TAG: ${{ github.event.inputs.tag || (github.ref_type == 'tag' && github.ref_name || '') }}
         run: |
           [ -n "$TAG" ] || { echo "No tag: artifact only"; exit 0; }
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --prerelease --title "AirFrameXR Quest client ${{ steps.apk.outputs.version }}" --notes "Built and signed by CI."
-          gh release upload "$TAG" airframexr-quest-* --clobber
+          # Keep the permanent direct link alongside the versioned asset.
+          quest="airframexr-quest-$VERSION.apk"
+          sha256sum -c "$quest.sha256"
+          cp "$quest" airframexr-quest.apk
+          gh release upload "$TAG" "$quest" "$quest.sha256" airframexr-quest.apk --clobber
